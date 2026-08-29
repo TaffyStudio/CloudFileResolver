@@ -1,12 +1,15 @@
 ﻿using HtmlAgilityPack;
 using Newtonsoft.Json.Linq;
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -20,7 +23,7 @@ namespace LanzousDownload
 
         private static Random random = new Random();
 
-        private static LanzouHttpHandler handler = new LanzouHttpHandler( new HttpClientHandler()
+        private static LanzouHttpHandler handler = new LanzouHttpHandler(new HttpClientHandler()
         {
             AllowAutoRedirect = false,
             //UseCookies = false,
@@ -29,7 +32,7 @@ namespace LanzousDownload
 
         private static HttpClient WinClient = new HttpClient(handler) { Timeout = new TimeSpan(0, 0, 0, 5) };
         private static HttpClient Android4Client = new HttpClient(handler) { Timeout = new TimeSpan(0, 0, 0, 5) };
-        
+
         private static HttpClient RedirectClient = new HttpClient(handler)
         { Timeout = new TimeSpan(0, 0, 0, 5) };
 
@@ -42,7 +45,7 @@ namespace LanzousDownload
         const string LanzouDomain = "lanzouw.com";
 
         static LanzousHelper()
-        { 
+        {
             RedirectClient.DefaultRequestHeaders.Add("Accept-Language", "zh-CN");
 
             Android4Client.DefaultRequestHeaders.Add("User-Agent", MobileUA);
@@ -80,8 +83,8 @@ namespace LanzousDownload
 
                 var referer = $"https://{LanzouDomain}/{ShareId}";
 
-                using (var requsetMsg = handler.BuildHttpMsg(HttpMethod.Get, referer, ip))
-                using (var responseMsg = await WinClient.SendAsync(requsetMsg))
+                using (var requestMsg = handler.BuildHttpMsg(HttpMethod.Get, referer, ip))
+                using (var responseMsg = await WinClient.SendAsync(requestMsg))
                 {
                     var html = await (responseMsg).Content.ReadAsStringAsync();
 
@@ -124,11 +127,12 @@ namespace LanzousDownload
                     }
 
 
-                    var ajax = Regex.Match(html, @"/ajaxm\.php\?file=([a-zA-Z0-9]{4,})").Value;
+                    var ajax = Regex.Match(html, @"/ajaxfile\.php\?file=([a-zA-Z0-9]{4,})").Value;
 
                     var sign = pwd==null ?
                         Regex.Match(html, @"var wp_sign = '([A-Za-z0-9_]{6,})';")?.Groups[1]?.Value :
-                        Regex.Match(html, @"\*/(.*)'sign':'([A-Za-z0-9_]{6,})'", RegexOptions.Singleline)?.Groups[2]?.Value;
+                        //Regex.Match(html, @"\*/(.*)'sign':'([A-Za-z0-9_]{6,})'", RegexOptions.Singleline)?.Groups[2]?.Value;
+                        Regex.Match(html, @"var isngis = '([A-Za-z0-9_]{6,})';")?.Groups[1]?.Value;
 
                     if (string.IsNullOrEmpty(ajax)||string.IsNullOrEmpty(sign))
                     {
@@ -154,9 +158,9 @@ namespace LanzousDownload
         {
             try
             {
-                if (!file.StartsWith("/ajaxm.php?file="))
+                if (!file.StartsWith("/ajaxfile.php?file="))
                 {
-                    file = "/ajaxm.php?file="+ file;
+                    file = "/ajaxfile.php?file="+ file;
                 }
 
                 using (var reqMsg = handler.BuildHttpMsg(HttpMethod.Post, $"https://{LanzouDomain}{file}", ip,
@@ -264,7 +268,7 @@ res:
                             var MiddleUrl = vkjxld + hyggid;
 
                             Debug.Print($"MiddleUrl:\n{MiddleUrl}");
-                             
+
 
                             return (true, await GetRedirectUrl(MiddleUrl, MobileUA, ip));
                         }
@@ -286,15 +290,102 @@ res:
         {
             //Debug.WriteLine($"PrepareUrl:{url}");
 
-            using (var requestMsg = handler.BuildHttpMsg(HttpMethod.Get, url, ip??GetRandomIp(), null , ("User-Agent", ua)))
+            using (var requestMsg = handler.BuildHttpMsg(HttpMethod.Get, url, ip??GetRandomIp(), null, ("User-Agent", ua)))
             //using (var requestMsg = handler.BuildHttpMsg(HttpMethod.Get, url, ip??GetRandomIp(), null))
             using (var responseMsg = await RedirectClient.SendAsync(requestMsg))
             {
                 return responseMsg.Headers.Location?.ToString();//??await GetVerifyRedirectUrl(responseMsg);
             }
         }
+
+        public static async Task<(bool succeed, string phpdisk_info)> GetPhpdisk_info(string username, string password)
+        {
+            try
+            {
+                var ip = GetRandomIp();
+
+                var url = $"https://accounts.woozooo.com/accounts.php";
+
+                string middleUrl = null;
+
+                //task=uselogin&username=18886467783&password=1314520&ref=pc.woozooo.com
+                using (var requestMsg = handler.BuildHttpMsg(HttpMethod.Post, url, ip,
+                   new FormUrlEncodedContent(new Dictionary<string, string>
+                   {
+                       ["task"] = "uselogin",
+                       ["username"] = username,
+                       ["password"] = password,
+                       ["ref"] = "pc.woozooo.com"
+                   })))
+                using (var responseMsg = await WinClient.SendAsync(requestMsg))
+                {
+                    if (responseMsg.IsSuccessStatusCode)
+                    {
+                        if (responseMsg?.Content?.Headers?.ContentType?.MediaType?.Contains("json")!=true)
+                        {
+                            return (false, $"Return Not Json.");
+                        }
+
+                        var json = await responseMsg.Content.ReadAsStringAsync();
+
+                        using (var doc = JsonDocument.Parse(json))
+                        {
+                            var root = doc.RootElement;
+
+                            if (root.TryGetProperty("msgs", out var msgs))
+                            {
+                                if (root.TryGetProperty("zt", out var zt) && zt.GetInt32() == 1)
+                                    middleUrl=msgs.GetString();
+                                else
+                                    return (false, $"Login failed:{msgs.GetString()}");
+
+                            }
+                            else
+                                return (false, $"Bad json:Not Found msgs.");
+                        }
+
+                    }
+                    else
+                    {
+                        return (false, $"Bad response code:{responseMsg.StatusCode}");
+                    }
+                }
+
+                if(string.IsNullOrEmpty(middleUrl))
+                {
+                    return (false, $"Failed to fetch middleUrl.");
+                }
+                else
+                {
+                    using (var requestMsg = handler.BuildHttpMsg(HttpMethod.Get, middleUrl, ip))
+                    using (var responseMsg = await WinClient.SendAsync(requestMsg))
+                    {
+                        if (responseMsg.Headers.TryGetValues("Set-Cookie", out var cookies))
+                        {
+                            var phpdisk_info = cookies.FirstOrDefault(x => x.StartsWith("phpdisk_info"))
+                            ?.Remove(0, "phpdisk_info=".Length)
+                            ?.Split(';')
+                            ?.FirstOrDefault();
+                            return (phpdisk_info!=null, phpdisk_info??"Bad Cookies.");
+                        }
+                        else
+                            return (false, $"Bad Middle Response.");
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+#if !DEBUG
+                return (false, e.Message);
+#else
+                throw;
+#endif
+            }
+        }
     }
 }
+
+
 
 #region 旧版获取重定向
 /*
