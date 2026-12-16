@@ -22,7 +22,7 @@ namespace LanzousDownload
 
             Debug.Print($"directUrl:{LanzousHelper.GetPCDirectUrl("ihM5v458ya1i", "73rb").Result}");
             //Debug.Print($"directUrl:{LanzousHelper.GetDirectUrl("ikPoh455egxi").Result}");
-            //Debug.Print($"phpdisk_info:{LanzousHelper.GetPhpdisk_info("18886467783", "1314520").Result}");
+            //Debug.Print($"phpdisk_info:{LanzousHelper.GetPhpdisk_info("", "").Result}");
             //var tasks = Enumerable.Range(0,1024).Select(_ => Task.Run(loop)).ToArray();
             //Task.WaitAll(tasks); 
 

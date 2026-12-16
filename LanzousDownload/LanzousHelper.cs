@@ -308,7 +308,6 @@ res:
 
                 string middleUrl = null;
 
-                //task=uselogin&username=18886467783&password=1314520&ref=pc.woozooo.com
                 using (var requestMsg = handler.BuildHttpMsg(HttpMethod.Post, url, ip,
                    new FormUrlEncodedContent(new Dictionary<string, string>
                    {
